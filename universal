@@ -1,0 +1,559 @@
+--[[
+    DELTA MOBILE ADMIN HUB v4.0 - MOBILE OPTIMIZED
+    Author: AI Assistant | Touch-First Design
+]]
+
+--// SERVICES
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local Camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+
+--// STATE & CONFIG
+local Settings = {
+    Fly = false, Noclip = false, ESP = false, Tracers = false,
+    InfiniteJump = false, AntiAFK = false,
+    Speed = 16, Jump = 50, FlySpeed = 50
+}
+
+local Connections = {}
+local VisualObjects = { ESP = {}, Tracers = {} }
+
+--// SAFE UTILITIES
+local function SafeDisconnect(conn)
+    if conn and typeof(conn) == "RBXScriptConnection" then conn:Disconnect() end
+    return nil
+end
+
+local function GetChar(plr) return plr and plr.Character end
+local function GetHum(plr) local c = GetChar(plr); return c and c:FindFirstChildWhichIsA("Humanoid") end
+local function GetRoot(plr) local c = GetChar(plr); return c and c:FindFirstChild("HumanoidRootPart") end
+
+local function Notify(msg)
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = "Delta Hub"; Text = msg; Duration = 2;
+        })
+    end)
+end
+
+--// CORE FEATURES (FIXED)
+local function UpdateFly()
+    Connections.Fly = SafeDisconnect(Connections.Fly)
+    local hum = GetHum(LocalPlayer)
+    if hum then hum.PlatformStand = Settings.Fly end
+    
+    if Settings.Fly then
+        Connections.Fly = RunService.RenderStepped:Connect(function()
+            local root = GetRoot(LocalPlayer)
+            if not root then return end
+            local move = Vector3.zero
+            local camCF = Camera.CFrame
+            if UserInputService:IsKeyDown(Enum.KeyCode.W) then move += camCF.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.S) then move -= camCF.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.A) then move -= camCF.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.D) then move += camCF.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then move += Vector3.yAxis end
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then move -= Vector3.yAxis end
+            root.Velocity = (move.Magnitude > 0 and move.Unit or Vector3.zero) * Settings.FlySpeed
+        end)
+    else
+        local root = GetRoot(LocalPlayer)
+        if root then root.Velocity = Vector3.zero end
+    end
+end
+
+local function UpdateNoclip()
+    Connections.Noclip = SafeDisconnect(Connections.Noclip)
+    local char = GetChar(LocalPlayer)
+    if not char then return end
+    
+    for _, p in ipairs(char:GetDescendants()) do
+        if p:IsA("BasePart") then p.CanCollide = not Settings.Noclip end
+    end
+    
+    if Settings.Noclip then
+        Connections.Noclip = char.DescendantAdded:Connect(function(d)
+            if d:IsA("BasePart") then d.CanCollide = false end
+        end)
+    end
+end
+
+local function UpdateESP()
+    for _, obj in ipairs(VisualObjects.ESP) do pcall(function() obj:Destroy() end) end
+    table.clear(VisualObjects.ESP)
+    
+    if not Settings.ESP then return end
+    
+    local function CreateESP(plr)
+        if plr == LocalPlayer then return end
+        local root = GetRoot(plr)
+        if not root then return end
+        
+        local bill = Instance.new("BillboardGui")
+        bill.Adornee = root; bill.Size = UDim2.fromOffset(200, 50)
+        bill.StudsOffset = Vector3.new(0, 3, 0); bill.AlwaysOnTop = true
+        bill.Parent = root
+        
+        local lbl = Instance.new("TextLabel")
+        lbl.BackgroundTransparency = 1; lbl.Size = UDim2.fromScale(1, 1)
+        lbl.TextScaled = true; lbl.Font = Enum.Font.GothamBold
+        lbl.TextColor3 = Color3.new(1, 1, 1); lbl.Parent = bill
+        
+        local conn = RunService.RenderStepped:Connect(function()
+            local myRoot = GetRoot(LocalPlayer)
+            if myRoot and root.Parent then
+                lbl.Text = string.format("%s [%d]", plr.Name, (root.Position - myRoot.Position).Magnitude)
+            end
+        end)
+        
+        bill.AncestryChanged:Connect(function() if not bill.Parent then conn:Disconnect() end end)
+        table.insert(VisualObjects.ESP, bill)
+    end
+    
+    for _, p in ipairs(Players:GetPlayers()) do CreateESP(p) end
+    Connections.ESP_Add = SafeDisconnect(Connections.ESP_Add)
+    Connections.ESP_Add = Players.PlayerAdded:Connect(CreateESP)
+end
+
+local function UpdateInfiniteJump()
+    Connections.InfJump = SafeDisconnect(Connections.InfJump)
+    if Settings.InfiniteJump then
+        Connections.InfJump = UserInputService.JumpRequest:Connect(function()
+            local hum = GetHum(LocalPlayer)
+            if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+        end)
+    end
+end
+
+local function ApplyStats()
+    local hum = GetHum(LocalPlayer)
+    if hum then
+        hum.WalkSpeed = Settings.Speed
+        hum.JumpPower = Settings.Jump
+    end
+end
+
+--// MOBILE-FIRST UI BUILDER
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "DeltaMobileHub"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = game:GetService("CoreGui")
+
+-- Main Panel
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainPanel"
+mainFrame.Size = UDim2.fromOffset(340, 480)
+mainFrame.Position = UDim2.fromOffset(20, 80)
+mainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+mainFrame.BorderSizePixel = 0
+mainFrame.ClipsDescendants = true
+mainFrame.Parent = screenGui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 12)
+corner.Parent = mainFrame
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(0, 120, 255)
+stroke.Thickness = 2
+stroke.Parent = mainFrame
+
+-- Drag Handle (Title Bar) - ONLY this area is draggable
+local titleBar = Instance.new("Frame")
+titleBar.Name = "DragHandle"
+titleBar.Size = UDim2.fromOffset(340, 48)
+titleBar.BackgroundColor3 = Color3.fromRGB(0, 100, 220)
+titleBar.Parent = mainFrame
+
+local titleCorner = Instance.new("UICorner")
+titleCorner.CornerRadius = UDim.new(0, 12)
+titleCorner.Parent = titleBar
+
+-- Fix bottom corners of title bar
+local titleFix = Instance.new("Frame")
+titleFix.Size = UDim2.fromOffset(340, 12)
+titleFix.Position = UDim2.fromOffset(0, 36)
+titleFix.BackgroundColor3 = Color3.fromRGB(0, 100, 220)
+titleFix.BorderSizePixel = 0
+titleFix.Parent = titleBar
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.fromOffset(240, 48)
+titleLabel.Position = UDim2.fromOffset(12, 0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "⚡ Delta Mobile Hub"
+titleLabel.TextColor3 = Color3.new(1, 1, 1)
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 18
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Parent = titleBar
+
+-- Minimize Button (Mobile Essential)
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.fromOffset(40, 40)
+minBtn.Position = UDim2.fromOffset(252, 4)
+minBtn.BackgroundColor3 = Color3.fromRGB(255, 180, 0)
+minBtn.Text = "—"
+minBtn.TextColor3 = Color3.new(0, 0, 0)
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 20
+minBtn.Parent = titleBar
+
+local minCorner = Instance.new("UICorner")
+minCorner.CornerRadius = UDim.new(0, 8)
+minCorner.Parent = minBtn
+
+-- Close Button
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.fromOffset(40, 40)
+closeBtn.Position = UDim2.fromOffset(296, 4)
+closeBtn.BackgroundColor3 = Color3.fromRGB(220, 40, 40)
+closeBtn.Text = "✕"
+closeBtn.TextColor3 = Color3.new(1, 1, 1)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 18
+closeBtn.Parent = titleBar
+
+local closeCorner = Instance.new("UICorner")
+closeCorner.CornerRadius = UDim.new(0, 8)
+closeCorner.Parent = closeBtn
+
+-- Scrolling Frame
+local scroll = Instance.new("ScrollingFrame")
+scroll.Size = UDim2.new(1, -16, 1, -56)
+scroll.Position = UDim2.fromOffset(8, 52)
+scroll.BackgroundTransparency = 1
+scroll.ScrollBarThickness = 4
+scroll.ScrollBarImageColor3 = Color3.fromRGB(0, 120, 255)
+scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y -- AUTO RESIZE!
+scroll.ElasticBehavior = Enum.ElasticBehavior.Never
+scroll.Parent = mainFrame
+
+local listLayout = Instance.new("UIListLayout")
+listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+listLayout.Padding = UDim.new(0, 8)
+listLayout.Parent = scroll
+
+local padding = Instance.new("UIPadding")
+padding.PaddingTop = UDim.new(0, 4)
+padding.PaddingBottom = UDim.new(0, 8)
+padding.Parent = scroll
+
+--// MOBILE UI COMPONENTS
+local function createToggle(labelText, callback)
+    local item = Instance.new("Frame")
+    item.Size = UDim2.new(1, 0, 0, 52) -- Taller for touch
+    item.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
+    item.BorderSizePixel = 0
+    item.Parent = scroll
+    
+    local itemCorner = Instance.new("UICorner")
+    itemCorner.CornerRadius = UDim.new(0, 10)
+    itemCorner.Parent = item
+    
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -100, 1, 0)
+    label.Position = UDim2.fromOffset(14, 0)
+    label.BackgroundTransparency = 1
+    label.Text = labelText
+    label.TextColor3 = Color3.new(0.9, 0.9, 0.9)
+    label.Font = Enum.Font.GothamMedium
+    label.TextSize = 16
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = item
+    
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.fromOffset(80, 36) -- Large touch target
+    btn.Position = UDim2.new(1, -90, 0.5, -18)
+    btn.BackgroundColor3 = Color3.fromRGB(80, 80, 80)
+    btn.Text = "OFF"
+    btn.TextColor3 = Color3.new(1, 1, 1)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 14
+    btn.Parent = item
+    
+    local btnCorner = Instance.new("UICorner")
+    btnCorner.CornerRadius = UDim.new(0, 8)
+    btnCorner.Parent = btn
+    
+    local state = false
+    btn.MouseButton1Click:Connect(function()
+        state = not state
+        btn.Text = state and "ON" or "OFF"
+        btn.BackgroundColor3 = state and Color3.fromRGB(0, 180, 80) or Color3.fromRGB(80, 80, 80)
+        
+        -- Haptic feedback for mobile
+        pcall(function() 
+            if state then 
+                game:GetService("HapticService"):FireMotor(game:GetService("UserInputService"):GetDeviceType(), Enum.VibrationMotor.Small, 0.3)
+            end
+        end)
+        
+        if callback then callback(state) end
+    end)
+    
+    return btn
+end
+
+local function createSlider(labelText, minVal, maxVal, defaultVal, step, callback)
+    local item = Instance.new("Frame")
+    item.Size = UDim2.new(1, 0, 0, 60)
+    item.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
+    item.BorderSizePixel = 0
+    item.Parent = scroll
+    
+    local itemCorner = Instance.new("UICorner")
+    itemCorner.CornerRadius = UDim.new(0, 10)
+    itemCorner.Parent = item
+    
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -100, 0, 30)
+    label.Position = UDim2.fromOffset(14, 4)
+    label.BackgroundTransparency = 1
+    label.Text = labelText
+    label.TextColor3 = Color3.new(0.9, 0.9, 0.9)
+    label.Font = Enum.Font.GothamMedium
+    label.TextSize = 16
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = item
+    
+    local valDisplay = Instance.new("TextLabel")
+    valDisplay.Size = UDim2.fromOffset(60, 24)
+    valDisplay.Position = UDim2.new(1, -74, 0, 7)
+    valDisplay.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+    valDisplay.Text = tostring(defaultVal)
+    valDisplay.TextColor3 = Color3.fromRGB(0, 180, 255)
+    valDisplay.Font = Enum.Font.GothamBold
+    valDisplay.TextSize = 13
+    valDisplay.Parent = item
+    
+    local valCorner = Instance.new("UICorner")
+    valCorner.CornerRadius = UDim.new(0, 6)
+    valCorner.Parent = valDisplay
+    
+    -- Slider track
+    local track = Instance.new("Frame")
+    track.Size = UDim2.new(1, -28, 0, 8)
+    track.Position = UDim2.fromOffset(14, 38)
+    track.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+    track.BorderSizePixel = 0
+    track.Parent = item
+    
+    local trackCorner = Instance.new("UICorner")
+    trackCorner.CornerRadius = UDim.new(1, 0)
+    trackCorner.Parent = track
+    
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.fromScale((defaultVal - minVal) / (maxVal - minVal), 1)
+    fill.BackgroundColor3 = Color3.fromRGB(0, 120, 255)
+    fill.BorderSizePixel = 0
+    fill.Parent = track
+    
+    local fillCorner = Instance.new("UICorner")
+    fillCorner.CornerRadius = UDim.new(1, 0)
+    fillCorner.Parent = fill
+    
+    -- Touch slider button
+    local sliderBtn = Instance.new("TextButton")
+    sliderBtn.Size = UDim2.fromOffset(24, 24)
+    sliderBtn.Position = UDim2.new((defaultVal - minVal) / (maxVal - minVal), -12, 0.5, -12)
+    sliderBtn.BackgroundColor3 = Color3.new(1, 1, 1)
+    sliderBtn.Text = ""
+    sliderBtn.Parent = track
+    
+    local sliderCorner = Instance.new("UICorner")
+    sliderCorner.CornerRadius = UDim.new(1, 0)
+    sliderCorner.Parent = sliderBtn
+    
+    local val = defaultVal
+    local dragging = false
+    
+    local function updateVal(newVal)
+        val = math.clamp(math.round(newVal / step) * step, minVal, maxVal)
+        local ratio = (val - minVal) / (maxVal - minVal)
+        fill.Size = UDim2.fromScale(ratio, 1)
+        sliderBtn.Position = UDim2.new(ratio, -12, 0.5, -12)
+        valDisplay.Text = tostring(val)
+        if callback then callback(val) end
+    end
+    
+    sliderBtn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+        end
+    end)
+    
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+            local relX = math.clamp((input.Position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+            updateVal(minVal + relX * (maxVal - minVal))
+        end
+    end)
+    
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+        end
+    end)
+    
+    return updateVal
+end
+
+local function createInput(labelText, placeholder, callback)
+    local item = Instance.new("Frame")
+    item.Size = UDim2.new(1, 0, 0, 52)
+    item.BackgroundColor3 = Color3.fromRGB(35, 35, 40)
+    item.BorderSizePixel = 0
+    item.Parent = scroll
+    
+    local itemCorner = Instance.new("UICorner")
+    itemCorner.CornerRadius = UDim.new(0, 10)
+    itemCorner.Parent = item
+    
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(0, 90, 1, 0)
+    label.Position = UDim2.fromOffset(14, 0)
+    label.BackgroundTransparency = 1
+    label.Text = labelText
+    label.TextColor3 = Color3.new(0.9, 0.9, 0.9)
+    label.Font = Enum.Font.GothamMedium
+    label.TextSize = 16
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = item
+    
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.new(1, -114, 0, 36)
+    box.Position = UDim2.new(1, -104, 0.5, -18)
+    box.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+    box.Text = ""
+    box.PlaceholderText = placeholder
+    box.PlaceholderColor3 = Color3.fromRGB(120, 120, 120)
+    box.TextColor3 = Color3.new(1, 1, 1)
+    box.Font = Enum.Font.Gotham
+    box.TextSize = 14
+    box.ClearTextOnFocus = false
+    box.Parent = item
+    
+    local boxCorner = Instance.new("UICorner")
+    boxCorner.CornerRadius = UDim.new(0, 8)
+    boxCorner.Parent = box
+    
+    box.FocusLost:Connect(function(enterPressed)
+        if enterPressed and box.Text ~= "" then
+            local txt = box.Text
+            box.Text = ""
+            if callback then callback(txt) end
+        end
+    end)
+end
+
+--// BUILD UI CONTENT
+createToggle("Fly", function(s) Settings.Fly = s; UpdateFly(); Notify("Fly: " .. (s and "ON" or "OFF")) end)
+createToggle("Noclip", function(s) Settings.Noclip = s; UpdateNoclip(); Notify("Noclip: " .. (s and "ON" or "OFF")) end)
+createToggle("ESP", function(s) Settings.ESP = s; UpdateESP(); Notify("ESP: " .. (s and "ON" or "OFF")) end)
+createToggle("Tracers", function(s) Settings.Tracers = s; Notify("Tracers: " .. (s and "ON" or "OFF")) end)
+createToggle("Infinite Jump", function(s) Settings.InfiniteJump = s; UpdateInfiniteJump(); Notify("InfJump: " .. (s and "ON" or "OFF")) end)
+createToggle("Anti AFK", function(s) 
+    Settings.AntiAFK = s
+    Connections.AFK = SafeDisconnect(Connections.AFK)
+    if s then
+        Connections.AFK = LocalPlayer.Idled:Connect(function()
+            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.W, false, nil)
+            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.W, false, nil)
+        end)
+    end
+    Notify("AntiAFK: " .. (s and "ON" or "OFF"))
+end)
+
+createSlider("Walk Speed", 0, 250, 16, 1, function(v) Settings.Speed = v; ApplyStats() end)
+createSlider("Jump Power", 0, 500, 50, 5, function(v) Settings.Jump = v; ApplyStats() end)
+createSlider("Fly Speed", 10, 200, 50, 5, function(v) Settings.FlySpeed = v end)
+
+createInput("Teleport To", "Player name...", function(name)
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p.Name:lower():find(name:lower()) then
+            local root = GetRoot(LocalPlayer)
+            local target = GetRoot(p)
+            if root and target then root.CFrame = target.CFrame + Vector3.new(0, 3, 0) end
+            Notify("TP → " .. p.Name)
+            break
+        end
+    end
+end)
+
+--// MINIMIZE / MAXIMIZE (Mobile Essential)
+local minimized = false
+local minBtnOriginalPos = minBtn.Position
+
+minBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    if minimized then
+        TweenService:Create(mainFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quad), {
+            Size = UDim2.fromOffset(48, 48),
+            Position = UDim2.fromOffset(10, 10)
+        }):Play()
+        scroll.Visible = false
+        titleLabel.Visible = false
+        closeBtn.Visible = false
+        minBtn.Text = "⚡"
+        minBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 255)
+        minBtn.Size = UDim2.fromOffset(40, 40)
+        minBtn.Position = UDim2.fromOffset(4, 4)
+    else
+        TweenService:Create(mainFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quad), {
+            Size = UDim2.fromOffset(340, 480),
+            Position = UDim2.fromOffset(20, 80)
+        }):Play()
+        scroll.Visible = true
+        titleLabel.Visible = true
+        closeBtn.Visible = true
+        minBtn.Text = "—"
+        minBtn.BackgroundColor3 = Color3.fromRGB(255, 180, 0)
+        minBtn.Size = UDim2.fromOffset(40, 40)
+        minBtn.Position = minBtnOriginalPos
+    end
+end)
+
+closeBtn.MouseButton1Click:Connect(function() screenGui:Destroy() end)
+
+--// DRAG LOGIC (Only Title Bar)
+local dragging, dragStart, startPos
+titleBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        dragStart = input.Position
+        startPos = mainFrame.Position
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+        local delta = input.Position - dragStart
+        mainFrame.Position = UDim2.fromOffset(startPos.X.Offset + delta.X, startPos.Y.Offset + delta.Y)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = false
+    end
+end)
+
+--// PERSISTENCE ON RESPAWN
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(0.5)
+    ApplyStats()
+    if Settings.Fly then UpdateFly() end
+    if Settings.Noclip then UpdateNoclip() end
+    if Settings.InfiniteJump then UpdateInfiniteJump() end
+end)
+
+--// INIT
+Notify("Delta Mobile Hub v4.0 Loaded!")
+print("[DeltaHub] v4.0 Mobile Optimized | Ready")
